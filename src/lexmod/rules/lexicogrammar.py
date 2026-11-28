@@ -1,3 +1,11 @@
+"""
+Lexicogrammar
+~~~~~~~~~~~~~
+
+The rules a tokenizer matches with: a read-only :class:`Lexicon` from patterns to their rules and ranks, the
+:class:`Grammar` that is built by adding rules and frozen into a lexicon, and the ``Skip`` value of a rule that makes no
+token.
+"""
 import typing
 from collections import defaultdict
 lazy from threading import Lock
@@ -797,3 +805,10 @@ Skip: Final[Literal[Skip]] = sentinel('Skip', repr="lexicogrammar.Skip")  # type
 """
 The value of a pattern whose text is matched and skipped: no token is made.
 """
+
+
+__all__ = (
+    'Lexicon',
+    'Grammar',
+    'Skip'
+)

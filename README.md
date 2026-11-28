@@ -22,7 +22,7 @@ is optional: `pip install "lexmod[rich]"` adds it, for the output of the example
 
 ```python
 from enum import Enum, auto
-from lexmod import Lexer
+from lexmod.rules.lexer import Lexer
 
 class Kind(Enum):
     NAME = auto()
@@ -48,6 +48,17 @@ OP '+' Cursor(row=1, col=12) Cursor(row=1, col=13)
 NUMBER '42' Cursor(row=1, col=14) Cursor(row=1, col=16)
 OP ')' Cursor(row=1, col=16) Cursor(row=1, col=17)
 ```
+
+lexmod has no top level exports: each class is imported from the module that defines it.
+
+| Module                       | Names                                    |
+|------------------------------|------------------------------------------|
+| `lexmod.rules.lexer`         | `Lexer`                                  |
+| `lexmod.rules.lexicogrammar` | `Grammar`, `Lexicon`, `Skip`             |
+| `lexmod.stream.tokenizer`    | `Tokenizer`, `untokenize`                |
+| `lexmod.stream.token`        | `Token`                                  |
+| `lexmod.stream.cursor`       | `Cursor`                                 |
+| `lexmod.rx`                  | `Regex`, `RegexLike`, `PatternLike`, `coerce` |
 
 ## Tokens
 
@@ -132,6 +143,8 @@ def open_string(tokenizer, match):
 def close_string(tokenizer, match):
     tokenizer.leave()
 
+from lexmod.rules.lexicogrammar import Grammar
+
 string = Grammar[Kind, str]()
 string.rule(r'"', Kind.QUOTE, on_match=close_string)
 string.rule(r"\\.", Kind.ESCAPE)
@@ -169,6 +182,15 @@ lexer.malformed.rule(r".", Kind.ERROR)
 
 They never change how valid input lexes. Where neither kind of rule matches, iterating raises a `SyntaxError` with the
 line, column and source line.
+
+A lexer is not quite a grammar, because it carries its malformed rules along:
+
+- `|`, `&`, `|=` and `&=` combine the malformed rules too, with the same operator, when the other side is a lexer. A
+  plain lexicon has none, so it leaves the malformed rules of the lexer as they are.
+- `==` compares the malformed rules as well, and a lexer is never equal to a plain `Lexicon` or `Grammar`.
+- `freeze()` and `unfreeze()` give a plain `Lexicon` and `Grammar` without the malformed rules, which are frozen apart:
+  `Tokenizer(src, lexer.freeze(), lexer.malformed.freeze())`.
+- Copying and pickling keep the malformed rules.
 
 ## Looking ahead and copying
 

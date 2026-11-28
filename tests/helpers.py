@@ -3,7 +3,7 @@ What the tests share. The hooks are module level functions because a hook has to
 """
 from enum import Enum, auto
 
-from lexmod import Grammar
+from lexmod.rules.lexicogrammar import Grammar
 
 
 class K(Enum):

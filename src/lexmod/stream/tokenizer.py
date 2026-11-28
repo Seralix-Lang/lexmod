@@ -1,3 +1,10 @@
+"""
+Tokenizer
+~~~~~~~~~
+
+Reading a source text token by token with a stack of scopes, and rebuilding the text from tokens with
+:func:`untokenize`.
+"""
 import builtins
 import contextlib
 import dataclasses
@@ -649,3 +656,9 @@ def untokenize[Type: Enum, Data: (str, bytes)](
         return prefix + token.data
 
     return blank.join(map(write, itertools.chain((token,), stream)))  # type: ignore[bad-return]
+
+
+__all__ = (
+    'Tokenizer',
+    'untokenize',
+)

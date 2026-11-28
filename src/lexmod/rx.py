@@ -7,6 +7,9 @@ Hashable, picklable wrapper around :mod:`regex` patterns.
 A :class:`Regex` pairs the pattern source with its *fully resolved* flags, so two instances are equal exactly when they
 compile to the same pattern, whatever way they were built. Compiled patterns are cached and shared.
 
+:func:`coerce` turns anything a pattern can be written as into a :class:`Regex`: a :data:`RegexLike`, which is a regex,
+a :data:`PatternLike` (a source or a compiled pattern) or a ``(pattern, flags)`` pair.
+
 ```python
 regex = Regex(r"\w+")                 # str source: UNICODE by default
 regex = Regex(rb"\w+")                # bytes source: ASCII by default
@@ -209,3 +212,11 @@ def coerce[AnyStr: (str, bytes)](x: RegexLike[AnyStr], /) -> Regex[AnyStr]:
             return Regex(re, flags)
         case _:
             raise TypeError(f"expected a pattern, a regex or a (pattern, flags) pair, got {type(x).__qualname__}")
+
+
+__all__ = (
+    'RegexLike',
+    'PatternLike',
+    'Regex',
+    'coerce',
+)

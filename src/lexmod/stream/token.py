@@ -33,3 +33,8 @@ class Token[Type: Enum, Data: (str, bytes)](NamedTuple):
     span: tuple[int, int]
     head: Cursor
     tail: Cursor
+
+
+__all__ = (
+    'Token',
+)

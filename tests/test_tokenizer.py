@@ -1,16 +1,12 @@
 """
 Tokenizers made from a grammar, a lexicon or a lexer.
 """
-import copy
 import pickle
-import threading
-import warnings
 
-import pytest
-import regex
-
-from helpers import K, build, hook, raises, tok_hook
-from lexmod import Grammar, Lexer, Lexicon, Regex, Rule, Skip, Tokenizer, untokenize
+from helpers import K, raises
+from lexmod.rules.lexer import Lexer
+from lexmod.rules.lexicogrammar import Grammar
+from lexmod.stream.tokenizer import Tokenizer, untokenize
 
 
 def test_tokenizer_with_grammar_and_lexicon():

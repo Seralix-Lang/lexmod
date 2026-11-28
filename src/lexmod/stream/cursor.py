@@ -22,3 +22,8 @@ class Cursor(NamedTuple):
     """
     row: int
     col: int
+
+
+__all__ = (
+    'Cursor',
+)

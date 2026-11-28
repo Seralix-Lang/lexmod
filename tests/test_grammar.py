@@ -1,16 +1,13 @@
 """
 Building a grammar: rules, ranks, setting, dropping and the decorators.
 """
-import copy
-import pickle
-import threading
 import warnings
 
-import pytest
 import regex
 
 from helpers import K, build, hook, raises, tok_hook
-from lexmod import Grammar, Lexer, Lexicon, Regex, Rule, Skip, Tokenizer, untokenize
+from lexmod.rules.lexicogrammar import Grammar, Lexicon, Rule, Skip
+from lexmod.rx import Regex
 
 
 def test_order_and_match():

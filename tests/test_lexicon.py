@@ -4,13 +4,10 @@ Freezing, combining, copying and pickling grammars and lexicons.
 import copy
 import pickle
 import threading
-import warnings
-
-import pytest
-import regex
 
 from helpers import K, build, hook, raises, tok_hook
-from lexmod import Grammar, Lexer, Lexicon, Regex, Rule, Skip, Tokenizer, untokenize
+from lexmod.rules.lexer import Lexer
+from lexmod.rules.lexicogrammar import Grammar, Lexicon, Rule
 
 
 def test_freeze_returns_lexicon():
