@@ -1,93 +1,45 @@
 """
-The Python tokenizer in examples/ against CPython's own, token for token,
-positions included. It exercises nearly everything lexmod does: modes, nested
-modes, zero-width tokens, lookbehinds and illegal rules.
+The Python tokenizer of ``examples/`` against the standard library's :mod:`tokenize`: every curated source, every token
+of them pickled and copied, and a few of the standard library's own files.
 """
-import importlib.util
-import io
-import pathlib
-import textwrap
-import tokenize
+import copy
+import pickle
+from pathlib import Path
 
 import pytest
 
-pytest.importorskip("rich")  # the example prints with rich
+import python_tokenizer as pt
 
-_path = pathlib.Path(__file__).parent.parent / "examples" / "python_lexer.py"
-_spec = importlib.util.spec_from_file_location("python_lexer", _path)
-python_lexer = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(python_lexer)
-python_lexer.TRACE = False
+# ``<>`` is one operator before Python 3.15.0 final and two after, and the tokenizer follows the final release.
+CASES = [case for case in pt.CASES if "<>" not in case[1]]
 
 
-def ours(src: str):
-    tokens = python_lexer.python_tokens(src)
-    return python_lexer.comparable(((t.type.name, t.data, *python_lexer.python_span(t)) for t in tokens), ours=True)
+@pytest.mark.parametrize(("name", "src"), CASES, ids=[name for name, _ in CASES])
+def test_matches_tokenize(name: str, src: str) -> None:
+    report = pt.compare(src)
+    assert report.ok, f"{name}: {report}"
 
 
-def theirs(src: str):
-    if not src.endswith("\n"):
-        src += "\n"
-    reference = tokenize.generate_tokens(io.StringIO(src).readline)
-    return python_lexer.comparable(((tokenize.tok_name[t.type], t.string, t.start, t.end) for t in reference), ours=False)
+@pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
+def test_every_token_survives_pickle(protocol: int) -> None:
+    tokens = list(pt.tokenize("class A:\n    x = f'{a!r:>{w}}' + 1_0\n"))
+    for token in tokens:
+        assert pickle.loads(pickle.dumps(token, protocol)) == token
 
 
-SNIPPETS = {
-    "indentation": """
-        def f(x):
-            if x:
-                return [
-                    1,
-                    2,
-                ]
-            # a comment
-
-            return None
-        """,
-    "continuation": """
-        total = 1 + \\
-            2
-        """,
-    "numbers": "x = [0xFF_FF, 0o17, 0b1010, 1_000.5e-3, 3j, .5, 1.]\n",
-    "strings": """s = (b"\\x00", rb"\\d+", '''multi\nline''', u"x")\n""",
-    "f-strings": """f"{user.name!r:>10} {x=} {value:{width}.{precision}f} {{literal}} {x:=10}"\n""",
-    "nested f-strings": """f"{'a'} {f"{"deep"}"}"\n""",
-    "brackets in fields": """f"{ {'a': 1}['a'] } {(lambda: 1)()} {items[1:2]}"\n""",
-    "match and type": """
-        type Pair[T] = tuple[T, T]
-        match command:
-            case {"mode": "fast", **rest} if rest:
-                pass
-            case [first, *_]:
-                ...
-        """,
-}
+def test_stopped_tokenizer_can_be_copied_and_resumed() -> None:
+    src = "if x:\n    y = (1,\n         2)\n"
+    expected = [(t.type, t.data, t.head, t.tail) for t in pt.tokenize(src)]
+    for clone in (copy.copy, copy.deepcopy, lambda tk: pickle.loads(pickle.dumps(tk))):
+        tk = pt.tokenize(src)
+        got = [next(tk) for _ in range(6)]
+        rest = list(clone(tk))
+        assert [(t.type, t.data, t.head, t.tail) for t in got + rest] == expected
 
 
-@pytest.mark.parametrize("name", SNIPPETS)
-def test_snippet(name):
-    src = textwrap.dedent(SNIPPETS[name]).lstrip("\n")
-    assert ours(src) == theirs(src)
-
-
-@pytest.mark.skipif(not hasattr(tokenize, "TSTRING_START"), reason="t-strings need Python 3.14+")
-def test_t_strings():
-    src = 'template = t"Hello {name!s}, you owe {amount:.2f}"\n'
-    assert ours(src) == theirs(src)
-
-
-@pytest.mark.parametrize(
-    "module",
-    ["argparse", "ast", "dataclasses", "enum", "functools", "inspect", "json.decoder", "pathlib", "string", "typing"],
-)
-def test_standard_library_module(module):
-    origin = importlib.util.find_spec(module).origin
-    src = pathlib.Path(origin).read_text(encoding="utf-8")
-    if "\t" in src:
-        pytest.skip("tabs in indentation aren't modeled")
-    assert ours(src) == theirs(src)
-
-
-def test_unclosed_bracket_is_reported():
-    kinds = [t.type.name for t in python_lexer.python_tokens("(1, 2\n")]
-    assert kinds[-2:] == ["ERRORTOKEN", "ENDMARKER"]
+def test_standard_library_files() -> None:
+    files = pt._stdlib_files(5)
+    assert files
+    for path in files:
+        report = pt.compare(Path(path).read_text(encoding="utf-8"))
+        assert report.ok, path

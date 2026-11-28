@@ -1,38 +1,8 @@
-from enum import Enum, auto
+"""
+Makes the examples importable, so the tests can run the Python tokenizer in ``examples/``.
+"""
+import sys
+from pathlib import Path
 
-import pytest
-
-from lexmod import Lexer
-
-
-class Kind(Enum):
-    NAME = auto()
-    NUMBER = auto()
-    OP = auto()
-    KEYWORD = auto()
-    QUOTE = auto()
-    TEXT = auto()
-    ESCAPE = auto()
-    NEWLINE = auto()
-    ERROR = auto()
-    MARK = auto()
-
-
-@pytest.fixture
-def lexer() -> Lexer[Kind, str]:
-    """Names, numbers and a few operators, with whitespace skipped."""
-    lexer = Lexer[Kind, str]()
-    lexer.skip(r"[ \t]+")
-    lexer.rule(r"\n", Kind.NEWLINE)
-    lexer.rule(r"[A-Za-z_]\w*", Kind.NAME)
-    lexer.rule(r"\d+", Kind.NUMBER)
-    lexer.rule(r"[-+*/=()]", Kind.OP)
-    return lexer
-
-
-def kinds(tokens) -> list[str]:
-    return [token.type.name for token in tokens]
-
-
-def texts(tokens) -> list:
-    return [token.data for token in tokens]
+sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).parent.parent / "examples"))

@@ -1,0 +1,211 @@
+r"""
+Rx
+~~
+
+Hashable, picklable wrapper around :mod:`regex` patterns.
+
+A :class:`Regex` pairs the pattern source with its *fully resolved* flags, so two instances are equal exactly when they
+compile to the same pattern, whatever way they were built. Compiled patterns are cached and shared.
+
+```python
+regex = Regex(r"\w+")                 # str source: UNICODE by default
+regex = Regex(rb"\w+")                # bytes source: ASCII by default
+regex = Regex(r"\w+", RegexFlag.I)    # extra flags, defaults still applied
+regex = Regex(compiled_pattern)       # keeps the pattern's own flags
+
+regex.re, regex.flags, regex.pattern  # source, resolved flags, compiled
+```
+"""
+import dataclasses
+import functools
+
+import regex
+from regex import RegexFlag, Pattern
+
+lazy from collections.abc import Callable
+lazy from typing import Final, Self
+
+type PatternLike[AnyStr: (str, bytes)] = AnyStr | Pattern[AnyStr]
+"""
+A pattern source (``str`` or ``bytes``) or an already compiled pattern.
+"""
+
+type RegexLike[AnyStr: (str, bytes)] = Regex[AnyStr] | PatternLike[AnyStr] | tuple[PatternLike[AnyStr], int | RegexFlag]
+"""
+Anything :func:`coerce` turns into a :class:`Regex`: a :class:`Regex`, a :data:`PatternLike`, or a ``(pattern,
+flags)`` pair.
+"""
+
+
+_cache_maxsize: Final[int] = 512
+"""
+How many compiled patterns are remembered, the same as the standard ``re`` module. A pattern that is dropped is only
+compiled again if it is asked for again, since every :class:`Regex` holds its own.
+"""
+
+
+@functools.lru_cache(maxsize=_cache_maxsize)
+def _compile_pattern[AnyStr: (str, bytes)](re: AnyStr, flags: RegexFlag, /) -> Pattern[AnyStr]:
+    """
+    Compile ``re`` with ``flags``, reusing a remembered pattern if there is one.
+
+    The flags are passed to :func:`regex.compile` as given, without resolving defaults, so the pattern is remembered
+    under exactly ``(re, flags)``.
+
+    :param re: Pattern source.
+    :param flags: Flags to compile with.
+    :return: The compiled pattern, the same object for equal arguments while it is remembered.
+    """
+    return regex.compile(re, flags)
+
+
+_encodings: Final[RegexFlag] = RegexFlag.UNICODE | RegexFlag.ASCII | RegexFlag.LOCALE
+"""
+Flags that select how characters are classified, mutually exclusive.
+"""
+
+_versions: Final[RegexFlag] = RegexFlag.V0 | RegexFlag.V1
+"""
+Flags that select the :mod:`regex` behaviour version, mutually exclusive.
+"""
+
+
+def _resolve_flags[AnyStr: (str, bytes)](re: AnyStr, /, flags: int | RegexFlag = 0) -> RegexFlag:
+    """
+    Complete ``flags`` with the defaults a pattern needs.
+
+    - If no encoding flag is set, ``UNICODE`` is added for ``str`` sources and ``ASCII`` for ``bytes`` sources.
+    - If no version flag is set, :data:`regex.DEFAULT_VERSION` is added.
+    - If the resulting version is ``V1``, ``FULLCASE`` is added too, since ``V1`` turns full case-folding on by default.
+
+    Flags already set are never removed.
+
+    :param re: Pattern source, only used to tell ``str`` from ``bytes``.
+    :param flags: Flags requested by the caller.
+    :return: The resolved flags.
+    """
+    if not flags & _encodings:
+        flags |= RegexFlag.UNICODE if isinstance(re, str) else RegexFlag.ASCII
+    if not flags & _versions:
+        flags |= RegexFlag(regex.DEFAULT_VERSION)
+    if flags & RegexFlag.V1:
+        flags |= RegexFlag.FULLCASE
+    return RegexFlag(flags)
+
+
+@dataclasses.dataclass(init=False, slots=True, frozen=True)
+class Regex[AnyStr: (str, bytes)]:
+    """
+    An immutable, hashable regular expression: its source and resolved flags.
+
+    Construction accepts a ``str`` or ``bytes`` source, or a compiled pattern, and always resolves the flags (see
+    :func:`_resolve_flags`), so ``Regex("a") == Regex("a", RegexFlag.UNICODE | RegexFlag.V0)`` under the default
+    version. Equality and hashing use only ``re`` and ``flags``; the compiled ``pattern`` is derived from them and
+    shared through a cache.
+
+    Instances pickle as ``(class, re, flags)`` and are recompiled on load, so the pickle stays small and the compiled
+    pattern is shared again.
+
+    :ivar re: The pattern source, ``str`` or ``bytes``.
+    :ivar flags: The resolved flags the pattern is compiled with.
+    :ivar pattern: The compiled pattern, excluded from ``repr``, equality and hashing.
+    """
+    re: AnyStr
+    flags: RegexFlag
+    pattern: Pattern[AnyStr] = dataclasses.field(
+        init=False,
+        repr=False,
+        hash=False,
+        compare=False,
+    )
+
+    def __new__(
+            cls,
+            re: AnyStr | Pattern[AnyStr],
+            /,
+            flags: int | RegexFlag = 0
+    ) -> Self:
+        """
+        Build a regex from a source or a compiled pattern.
+
+        When ``re`` is a compiled pattern, its source is used and the flags it was compiled with, apart from the ones a
+        plain compile of that source gets anyway, are added to ``flags``. An encoding or version flag given in ``flags``
+        replaces the pattern's own encoding or version flag, and ``FULLCASE`` goes with a ``V1`` it came with.
+
+        :param re: Pattern source or compiled pattern.
+        :param flags: Extra flags, completed with the defaults of :func:`_resolve_flags`.
+        :raises TypeError: If ``re`` is neither ``str``, ``bytes`` nor a compiled pattern, as raised by
+            :func:`regex.compile`.
+        """
+        if isinstance(re, Pattern):
+            # A plain compile of the source also carries the flags written inline in it, which must not be inherited
+            plain: RegexFlag = RegexFlag(_compile_pattern(re.pattern, _resolve_flags(re.pattern)).flags)
+            inherited: RegexFlag = RegexFlag(re.flags & ~plain)
+            if flags & _encodings:
+                inherited &= ~_encodings
+            if flags & _versions:
+                if inherited & RegexFlag.V1:
+                    inherited &= ~RegexFlag.FULLCASE
+                inherited &= ~_versions
+            flags |= inherited
+            re = re.pattern
+        self: Self = object.__new__(cls)
+        object.__setattr__(self, "re", re)
+        object.__setattr__(self, "flags", _resolve_flags(self.re, flags))
+        object.__setattr__(self, "pattern", _compile_pattern(self.re, self.flags))
+        return self
+
+    @staticmethod
+    def _restore(cls: type[Regex[AnyStr]], re: AnyStr, flags: RegexFlag, /) -> Regex[AnyStr]:
+        """
+        Rebuild a regex from its pickled state.
+
+        Flags are trusted to be resolved already and are not completed again; only the compiled pattern is recreated,
+        through the cache.
+
+        :param cls: The class to instantiate.
+        :param re: Pattern source.
+        :param flags: Resolved flags, as stored in :attr:`flags`.
+        :return: A regex equal to the one that was pickled.
+        """
+        self: Regex[AnyStr] = object.__new__(cls)
+        object.__setattr__(self, "re", re)
+        object.__setattr__(self, "flags", flags)
+        object.__setattr__(self, "pattern", _compile_pattern(self.re, self.flags))
+        return self
+
+    def __reduce__(self) -> tuple[
+        Callable[[type[Regex[AnyStr]], AnyStr, RegexFlag], Regex[AnyStr]],
+        tuple[type[Self], AnyStr, RegexFlag],
+    ]:
+        """
+        Pickle support: reduce to ``(class, re, flags)``.
+
+        The compiled pattern is not part of the state, it is rebuilt by :meth:`_restore` when loading.
+
+        :return: A ``(callable, args)`` pair for :func:`pickle`.
+        """
+        return self._restore, (self.__class__, self.re, self.flags)
+
+
+def coerce[AnyStr: (str, bytes)](x: RegexLike[AnyStr], /) -> Regex[AnyStr]:
+    """
+    Turn any :data:`RegexLike` into a :class:`Regex`.
+
+    - A :class:`Regex` is returned as is.
+    - A ``str``, ``bytes`` or compiled pattern is wrapped with no extra flags.
+    - A ``(pattern, flags)`` pair is wrapped with those flags.
+
+    :param x: The value to convert.
+    :return: The resulting regex.
+    :raises TypeError: If ``x`` has none of the shapes above.
+    """
+    match x:
+        case Regex() as re:
+            return re
+        case str() | bytes() | Pattern() as re:
+            return Regex(re)
+        case str() | bytes() | Pattern() as re, int() | RegexFlag() as flags:
+            return Regex(re, flags)
+        case _:
+            raise TypeError(f"expected a pattern, a regex or a (pattern, flags) pair, got {type(x).__qualname__}")

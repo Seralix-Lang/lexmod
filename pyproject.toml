@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lexmod"
-version = "1.0.0"
+version = "2.0.0"
 description = "Modal lexing for Python: regex tokenizers whose rules can switch grammars as the input changes."
 readme = "README.md"
 license = "MIT"
@@ -16,7 +16,7 @@ dependencies = [
 ]
 keywords = ["lexer", "tokenizer", "lexing", "regex", "parsing", "grammar", "modes"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
@@ -29,8 +29,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-# rich isn't needed to use lexmod: tokens and patterns just render nicely with it.
-# The examples use it for their output.
+# rich isn't needed to use lexmod: the example uses it for its output.
 rich = ["rich>=13"]
 dev = ["pytest>=8", "rich>=13"]
 
@@ -47,4 +46,5 @@ include = ["src/lexmod", "tests", "examples", "README.md", "LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 addopts = "-ra"
