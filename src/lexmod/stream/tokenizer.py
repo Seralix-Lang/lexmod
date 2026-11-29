@@ -73,7 +73,7 @@ class Ctx[Type: Enum, Data: (str, bytes)]:
 
 
 type State[Type: Enum, Data: (str, bytes)] = tuple[
-    type[Enum] | None,
+    type[Type] | None,
     Data,
     int,
     int,
@@ -121,7 +121,7 @@ class Tokenizer[Type: Enum, Data: (str, bytes)](Iterator[Token[Type, Data]]):
         :raises TypeError: If ``src`` is not ``str`` or ``bytes``, or a lexicon is not a :class:`Lexicon` of patterns of
             the type of ``src``
         """
-        self._enm: type[Enum] | None = None
+        self._enm: type[Type] | None = None
         self._src: Data
         match src:
             case str():
@@ -147,7 +147,7 @@ class Tokenizer[Type: Enum, Data: (str, bytes)](Iterator[Token[Type, Data]]):
     # ------------------------------------------------------------------ properties
 
     @property
-    def enm(self) -> type[Enum]:
+    def enm(self) -> type[Type]:
         """
         The enum of the token types, which is ``Enum`` until the first token decides it.
         """
@@ -612,7 +612,7 @@ def untokenize[Type: Enum, Data: (str, bytes)](
     if not isinstance(token.type, Enum):
         raise TypeError(f"expected an enum member as type, got {token.type!r}")
 
-    enm: type[Enum] = type(token.type)
+    enm: type[Type] = type(token.type)
     cls: type[Data] = type(token.data)
 
     blank: Data = cls()
