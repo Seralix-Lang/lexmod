@@ -72,6 +72,34 @@ _versions: Final[RegexFlag] = RegexFlag.V0 | RegexFlag.V1
 Flags that select the :mod:`regex` behaviour version, mutually exclusive.
 """
 
+_global_only: Final[RegexFlag] = (
+    RegexFlag.BESTMATCH
+    | RegexFlag.ENHANCEMATCH
+    | RegexFlag.POSIX
+    | RegexFlag.REVERSE
+    | RegexFlag.DEBUG
+    | RegexFlag.TEMPLATE
+    | _versions
+)
+"""
+Flags that apply to a whole pattern and cannot be scoped to a group.
+"""
+
+_scoped_letters: Final[dict[RegexFlag, str]] = {
+    RegexFlag.IGNORECASE: "i",
+    RegexFlag.MULTILINE: "m",
+    RegexFlag.DOTALL: "s",
+    RegexFlag.VERBOSE: "x",
+    RegexFlag.WORD: "w",
+    RegexFlag.FULLCASE: "f",
+    RegexFlag.ASCII: "a",
+    RegexFlag.LOCALE: "L",
+    RegexFlag.UNICODE: "u",
+}
+"""
+The inline letter of each flag that can be scoped to a group.
+"""
+
 
 def _resolve_flags[AnyStr: (str, bytes)](re: AnyStr, /, flags: int | RegexFlag = 0) -> RegexFlag:
     """
@@ -159,7 +187,7 @@ class Regex[AnyStr: (str, bytes)]:
         return self
 
     @staticmethod
-    def _restore(cls: type[Regex[AnyStr]], re: AnyStr, flags: RegexFlag, /) -> Regex[AnyStr]:
+    def __restore__(cls: type[Regex[AnyStr]], re: AnyStr, flags: RegexFlag, /) -> Regex[AnyStr]:
         """
         Rebuild a regex from its pickled state.
 
@@ -184,11 +212,98 @@ class Regex[AnyStr: (str, bytes)]:
         """
         Pickle support: reduce to ``(class, re, flags)``.
 
-        The compiled pattern is not part of the state, it is rebuilt by :meth:`_restore` when loading.
+        The compiled pattern is not part of the state, it is rebuilt by :meth:`__restore__` when loading.
 
         :return: A ``(callable, args)`` pair for :func:`pickle`.
         """
-        return self._restore, (self.__class__, self.re, self.flags)
+        return self.__restore__, (self.__class__, self.re, self.flags)
+
+    def __or__(self, other: RegexLike[AnyStr], /) -> Regex[AnyStr]:
+        """
+        Alternate with ``other``, trying ``self`` first: ``Regex("a") | "b"``.
+
+        ``other`` is converted with :func:`coerce`. Returns ``NotImplemented`` if it is not a :data:`RegexLike` or
+        mixes ``str`` and ``bytes`` with ``self``.
+
+        :param other: The alternative tried second.
+        :return: A regex matching either alternative, built by :func:`_alternate`.
+        :raises ValueError: As raised by :func:`_alternate`.
+        """
+        try:
+            other = coerce(other)
+        except TypeError:
+            return NotImplemented
+        if isinstance(other.re, str) is not isinstance(self.re, str):
+            return NotImplemented
+        return _alternate(self, other)
+
+    def __ror__(self, other: RegexLike[AnyStr], /) -> Regex[AnyStr]:
+        """
+        Alternate with ``other``, trying ``other`` first: ``"a" | Regex("b")``.
+
+        ``other`` is converted with :func:`coerce`. Returns ``NotImplemented`` if it is not a :data:`RegexLike` or
+        mixes ``str`` and ``bytes`` with ``self``.
+
+        :param other: The alternative tried first.
+        :return: A regex matching either alternative, built by :func:`_alternate`.
+        :raises ValueError: As raised by :func:`_alternate`.
+        """
+        try:
+            other = coerce(other)
+        except TypeError:
+            return NotImplemented
+        if isinstance(other.re, str) is not isinstance(self.re, str):
+            return NotImplemented
+        return _alternate(other, self)
+
+
+def _scoped[AnyStr: (str, bytes)](x: Regex[AnyStr], /) -> AnyStr:
+    """
+    Wrap the source of ``x`` in a group that sets its scoped flags.
+
+    Flags written inline in the source stay in the source and end with the group. A newline precedes the closing
+    parenthesis when the pattern is verbose.
+
+    :param x: The regex to wrap.
+    :return: The wrapped source, ``str`` or ``bytes`` like ``x.re``.
+    """
+    letters: str = "".join(letter for flag, letter in _scoped_letters.items() if x.flags & flag)
+    # A trailing verbose comment would otherwise swallow the ")"
+    end: str = "\n)" if x.pattern.flags & RegexFlag.VERBOSE else ")"
+    if isinstance(x.re, str):
+        return f"(?{letters}:{x.re}{end}"
+    return b"(?" + letters.encode() + b":" + x.re + end.encode()
+
+
+def _alternate[AnyStr: (str, bytes)](first: Regex[AnyStr], second: Regex[AnyStr], /) -> Regex[AnyStr]:
+    """
+    Build a regex that tries ``first``, then ``second``.
+
+    The result is a branch reset group, ``(?|...|...)``, holding each source wrapped by :func:`_scoped`, so each
+    alternative keeps its flags and its group numbers. It is compiled with the whole-pattern flags both share.
+
+    :param first: The alternative tried first.
+    :param second: The alternative tried second.
+    :return: The combined regex.
+    :raises ValueError: If the alternatives differ in whole-pattern flags (see :data:`_global_only`), inline ones
+        included, or if a named group would get a different number in the result.
+    """
+    first_global: RegexFlag = RegexFlag(first.pattern.flags & _global_only)
+    second_global: RegexFlag = RegexFlag(second.pattern.flags & _global_only)
+    if first_global != second_global:
+        raise ValueError(f"alternatives differ in whole-pattern flags: {first_global!r} and {second_global!r}")
+    if isinstance(first.re, str):
+        re = f"(?|{_scoped(first)}|{_scoped(second)})"
+    else:
+        re = b"(?|" + _scoped(first) + b"|" + _scoped(second) + b")"
+    result: Regex[AnyStr] = Regex(re, first_global)
+    for alternative in (first, second):
+        for name, number in alternative.pattern.groupindex.items():
+            if result.pattern.groupindex[name] != number:
+                raise ValueError(
+                    f"group {name!r} would be renumbered from {number} to {result.pattern.groupindex[name]}"
+                )
+    return result
 
 
 def coerce[AnyStr: (str, bytes)](x: RegexLike[AnyStr], /) -> Regex[AnyStr]:
