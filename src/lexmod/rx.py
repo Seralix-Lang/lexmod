@@ -7,8 +7,8 @@ Hashable, picklable wrapper around :mod:`regex` patterns.
 A :class:`Regex` pairs the pattern source with its *fully resolved* flags, so two instances are equal exactly when they
 have the same source and the same flags, whatever way they were built. Compiled patterns are cached and shared.
 
-Regexes combine into new ones: ``|`` alternates them, and :meth:`~Regex.optional`, :meth:`~Regex.many`,
-:meth:`~Regex.some` and :meth:`~Regex.repeat` quantify them.
+Regexes combine into new ones: ``|`` alternates them, ``+`` joins them one after the other, and
+:meth:`~Regex.optional`, :meth:`~Regex.many`, :meth:`~Regex.some` and :meth:`~Regex.repeat` quantify them.
 
 :func:`coerce` turns anything a pattern can be written as into a :class:`Regex`: a :data:`RegexLike`, which is a regex,
 a :data:`PatternLike` (a source or a compiled pattern) or a ``(pattern, flags)`` pair.
@@ -22,6 +22,7 @@ regex = Regex(compiled_pattern)       # keeps the pattern's own flags
 regex.re, regex.flags, regex.pattern  # source, resolved flags, compiled
 
 regex = Regex(r"\d") | r"[a-f]"        # either alternative, the first tried first
+regex = Regex(r"\d+") + r"\.\d+"       # one after the other
 regex = Regex(r"\w").some()            # one or more times
 regex = Regex(r"\w").repeat(2, None)   # two or more times
 ```
@@ -117,6 +118,12 @@ How much a quantifier takes: as much as possible, as little as possible, or as m
 _greed_suffixes: Final[dict[Greed, str]] = {"greedy": "", "lazy": "?", "possessive": "+"}
 """
 The text that follows a quantifier for each :data:`Greed`.
+"""
+
+_absolute_references: Final[Pattern[str]] = regex.compile(r"\\\\|\\[1-9]|\\g<\d|\(\?\(\d|\(\?\d|\(\?R\)")
+"""
+Finds the constructs that refer to a group by its absolute number (``\\1``, ``\\g<1>``, ``(?(1)...)``, ``(?1)``,
+``(?R)``), and escaped backslashes, so that a ``\\\\1`` is not taken for one.
 """
 
 
@@ -278,6 +285,44 @@ class Regex[AnyStr: (str, bytes)]:
             return NotImplemented
         return _alternate(other, self)
 
+    def __add__(self, other: RegexLike[AnyStr], /) -> Regex[AnyStr]:
+        """
+        Join with ``other``, ``self`` first: ``Regex("a") + "b"``.
+
+        ``other`` is converted with :func:`coerce`. Returns ``NotImplemented`` if it is not a :data:`RegexLike` or
+        mixes ``str`` and ``bytes`` with ``self``.
+
+        :param other: The part matched second.
+        :return: A regex matching both parts in order, built by :func:`_concatenate`.
+        :raises ValueError: As raised by :func:`_concatenate`.
+        """
+        try:
+            other = coerce(other)
+        except TypeError:
+            return NotImplemented
+        if isinstance(other.re, str) is not isinstance(self.re, str):
+            return NotImplemented
+        return _concatenate(self, other)
+
+    def __radd__(self, other: RegexLike[AnyStr], /) -> Regex[AnyStr]:
+        """
+        Join with ``other``, ``other`` first: ``"a" + Regex("b")``.
+
+        ``other`` is converted with :func:`coerce`. Returns ``NotImplemented`` if it is not a :data:`RegexLike` or
+        mixes ``str`` and ``bytes`` with ``self``.
+
+        :param other: The part matched first.
+        :return: A regex matching both parts in order, built by :func:`_concatenate`.
+        :raises ValueError: As raised by :func:`_concatenate`.
+        """
+        try:
+            other = coerce(other)
+        except TypeError:
+            return NotImplemented
+        if isinstance(other.re, str) is not isinstance(self.re, str):
+            return NotImplemented
+        return _concatenate(other, self)
+
     def optional(self, *, mode: Greed = "greedy") -> Regex[AnyStr]:
         """
         Match ``self`` zero or one time: ``?``.
@@ -378,6 +423,22 @@ def _quantify[AnyStr: (str, bytes)](x: Regex[AnyStr], quantifier: str, mode: Gre
     return Regex(re, RegexFlag(x.pattern.flags & _global_only))
 
 
+def _shared_global[AnyStr: (str, bytes)](first: Regex[AnyStr], second: Regex[AnyStr], /) -> RegexFlag:
+    """
+    Return the whole-pattern flags of ``first`` and ``second``, which must be the same.
+
+    :param first: One regex.
+    :param second: The other regex.
+    :return: Their whole-pattern flags (see :data:`_global_only`), inline ones included.
+    :raises ValueError: If the two differ in them.
+    """
+    first_global: RegexFlag = RegexFlag(first.pattern.flags & _global_only)
+    second_global: RegexFlag = RegexFlag(second.pattern.flags & _global_only)
+    if first_global != second_global:
+        raise ValueError(f"regexes differ in whole-pattern flags: {first_global!r} and {second_global!r}")
+    return first_global
+
+
 def _alternate[AnyStr: (str, bytes)](first: Regex[AnyStr], second: Regex[AnyStr], /) -> Regex[AnyStr]:
     """
     Build a regex that tries ``first``, then ``second``.
@@ -391,15 +452,12 @@ def _alternate[AnyStr: (str, bytes)](first: Regex[AnyStr], second: Regex[AnyStr]
     :raises ValueError: If the alternatives differ in whole-pattern flags (see :data:`_global_only`), inline ones
         included, or if a named group would get a different number in the result.
     """
-    first_global: RegexFlag = RegexFlag(first.pattern.flags & _global_only)
-    second_global: RegexFlag = RegexFlag(second.pattern.flags & _global_only)
-    if first_global != second_global:
-        raise ValueError(f"alternatives differ in whole-pattern flags: {first_global!r} and {second_global!r}")
+    shared: RegexFlag = _shared_global(first, second)
     if isinstance(first.re, str):
         re = f"(?|{_scoped(first)}|{_scoped(second)})"
     else:
         re = b"(?|" + _scoped(first) + b"|" + _scoped(second) + b")"
-    result: Regex[AnyStr] = Regex(re, first_global)
+    result: Regex[AnyStr] = Regex(re, shared)
     for alternative in (first, second):
         for name, number in alternative.pattern.groupindex.items():
             if result.pattern.groupindex[name] != number:
@@ -407,6 +465,43 @@ def _alternate[AnyStr: (str, bytes)](first: Regex[AnyStr], second: Regex[AnyStr]
                     f"group {name!r} would be renumbered from {number} to {result.pattern.groupindex[name]}"
                 )
     return result
+
+
+def _has_absolute_reference[AnyStr: (str, bytes)](x: Regex[AnyStr], /) -> bool:
+    """
+    Tell whether the source of ``x`` refers to a group by its absolute number.
+
+    The search is textual: a construct inside a character class or a verbose comment counts too.
+
+    :param x: The regex to search.
+    :return: Whether :data:`_absolute_references` finds a reference other than an escaped backslash.
+    """
+    source: str = x.re if isinstance(x.re, str) else x.re.decode("latin-1")
+    return any(found.group() != "\\\\" for found in _absolute_references.finditer(source))
+
+
+def _concatenate[AnyStr: (str, bytes)](first: Regex[AnyStr], second: Regex[AnyStr], /) -> Regex[AnyStr]:
+    """
+    Build a regex that matches ``first``, then ``second``.
+
+    Each source is wrapped by :func:`_scoped`, so each part keeps its flags. The groups of ``second`` are numbered
+    after those of ``first``. The result is compiled with the whole-pattern flags both share.
+
+    :param first: The part matched first.
+    :param second: The part matched second.
+    :return: The joined regex.
+    :raises ValueError: If the parts differ in whole-pattern flags (see :data:`_global_only`), inline ones included,
+        if both define a group with the same name, or if ``first`` has groups and ``second`` refers to a group by its
+        absolute number (see :data:`_absolute_references`).
+    """
+    shared: RegexFlag = _shared_global(first, second)
+    if names := sorted(first.pattern.groupindex.keys() & second.pattern.groupindex.keys()):
+        raise ValueError(f"both parts define the groups {names!r}")
+    if first.pattern.groups and _has_absolute_reference(second):
+        raise ValueError(
+            "the second part refers to a group by number, which would shift by %d" % first.pattern.groups
+        )
+    return Regex(_scoped(first) + _scoped(second), shared)
 
 
 def coerce[AnyStr: (str, bytes)](x: RegexLike[AnyStr], /) -> Regex[AnyStr]:
