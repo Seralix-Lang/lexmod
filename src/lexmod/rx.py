@@ -5,7 +5,10 @@ Rx
 Hashable, picklable wrapper around :mod:`regex` patterns.
 
 A :class:`Regex` pairs the pattern source with its *fully resolved* flags, so two instances are equal exactly when they
-compile to the same pattern, whatever way they were built. Compiled patterns are cached and shared.
+have the same source and the same flags, whatever way they were built. Compiled patterns are cached and shared.
+
+Regexes combine into new ones: ``|`` alternates them, and :meth:`~Regex.optional`, :meth:`~Regex.many`,
+:meth:`~Regex.some` and :meth:`~Regex.repeat` quantify them.
 
 :func:`coerce` turns anything a pattern can be written as into a :class:`Regex`: a :data:`RegexLike`, which is a regex,
 a :data:`PatternLike` (a source or a compiled pattern) or a ``(pattern, flags)`` pair.
@@ -17,6 +20,10 @@ regex = Regex(r"\w+", RegexFlag.I)    # extra flags, defaults still applied
 regex = Regex(compiled_pattern)       # keeps the pattern's own flags
 
 regex.re, regex.flags, regex.pattern  # source, resolved flags, compiled
+
+regex = Regex(r"\d") | r"[a-f]"        # either alternative, the first tried first
+regex = Regex(r"\w").some()            # one or more times
+regex = Regex(r"\w").repeat(2, None)   # two or more times
 ```
 """
 import dataclasses
@@ -25,8 +32,10 @@ import functools
 import regex
 from regex import RegexFlag, Pattern
 
+from typing import overload
+
 lazy from collections.abc import Callable
-lazy from typing import Final, Self
+lazy from typing import Final, Literal, Self
 
 type PatternLike[AnyStr: (str, bytes)] = AnyStr | Pattern[AnyStr]
 """
@@ -69,7 +78,7 @@ Flags that select how characters are classified, mutually exclusive.
 
 _versions: Final[RegexFlag] = RegexFlag.V0 | RegexFlag.V1
 """
-Flags that select the :mod:`regex` behaviour version, mutually exclusive.
+Flags that select the :mod:`regex` behavior version, mutually exclusive.
 """
 
 _global_only: Final[RegexFlag] = (
@@ -98,6 +107,16 @@ _scoped_letters: Final[dict[RegexFlag, str]] = {
 }
 """
 The inline letter of each flag that can be scoped to a group.
+"""
+
+type Greed = Literal["greedy", "lazy", "possessive"]
+"""
+How much a quantifier takes: as much as possible, as little as possible, or as much as possible without giving any back.
+"""
+
+_greed_suffixes: Final[dict[Greed, str]] = {"greedy": "", "lazy": "?", "possessive": "+"}
+"""
+The text that follows a quantifier for each :data:`Greed`.
 """
 
 
@@ -136,6 +155,9 @@ class Regex[AnyStr: (str, bytes)]:
 
     Instances pickle as ``(class, re, flags)`` and are recompiled on load, so the pickle stays small and the compiled
     pattern is shared again.
+
+    The quantifying methods repeat the whole regex as one group, so a capturing group inside it keeps only the value of
+    its last repetition.
 
     :ivar re: The pattern source, ``str`` or ``bytes``.
     :ivar flags: The resolved flags the pattern is compiled with.
@@ -256,6 +278,71 @@ class Regex[AnyStr: (str, bytes)]:
             return NotImplemented
         return _alternate(other, self)
 
+    def optional(self, *, mode: Greed = "greedy") -> Regex[AnyStr]:
+        """
+        Match ``self`` zero or one time: ``?``.
+
+        :param mode: How much the quantifier takes.
+        :return: The quantified regex, built by :func:`_quantify`.
+        """
+        return _quantify(self, "?", mode)
+
+    def many(self, *, mode: Greed = "greedy") -> Regex[AnyStr]:
+        """
+        Match ``self`` zero or more times: ``*``.
+
+        :param mode: How much the quantifier takes.
+        :return: The quantified regex, built by :func:`_quantify`.
+        """
+        return _quantify(self, "*", mode)
+
+    def some(self, *, mode: Greed = "greedy") -> Regex[AnyStr]:
+        """
+        Match ``self`` one or more times: ``+``.
+
+        :param mode: How much the quantifier takes.
+        :return: The quantified regex, built by :func:`_quantify`.
+        """
+        return _quantify(self, "+", mode)
+
+    @overload
+    def repeat(self, count: int, /, *, mode: Greed = "greedy") -> Regex[AnyStr]: ...
+
+    @overload
+    def repeat(self, minimum: int, maximum: int | None, /, *, mode: Greed = "greedy") -> Regex[AnyStr]: ...
+
+    def repeat(self, *bounds: int | None, mode: Greed = "greedy") -> Regex[AnyStr]:
+        """
+        Match ``self`` a counted number of times, both ends inclusive.
+
+        - ``repeat(n)``: exactly ``n`` times, ``{n}``.
+        - ``repeat(m, n)``: from ``m`` to ``n`` times, ``{m,n}``.
+        - ``repeat(m, None)``: ``m`` or more times, ``{m,}``.
+
+        :param bounds: The counts, in one of the shapes above.
+        :param mode: How much the quantifier takes.
+        :return: The quantified regex, built by :func:`_quantify`.
+        :raises TypeError: If ``bounds`` has none of the shapes above, or a count is a ``bool``.
+        :raises ValueError: If a count is negative.
+        :raises regex.error: If the minimum is greater than the maximum, as raised by :func:`regex.compile`.
+        """
+        if any(isinstance(bound, bool) for bound in bounds):
+            raise TypeError(f"repeat counts must be int, not bool: {bounds!r}")
+        if any(isinstance(bound, int) and bound < 0 for bound in bounds):
+            raise ValueError(f"repeat counts must not be negative: {bounds!r}")
+        match bounds:
+            case (int(count),):
+                quantifier: str = "{%d}" % count
+            case (int(minimum), None):
+                quantifier = "{%d,}" % minimum
+            case (int(minimum), int(maximum)):
+                quantifier = "{%d,%d}" % (minimum, maximum)
+            case _:
+                raise TypeError(
+                    f"expected repeat(count), repeat(minimum, maximum) or repeat(minimum, None), got {bounds!r}"
+                )
+        return _quantify(self, quantifier, mode)
+
 
 def _scoped[AnyStr: (str, bytes)](x: Regex[AnyStr], /) -> AnyStr:
     """
@@ -273,6 +360,22 @@ def _scoped[AnyStr: (str, bytes)](x: Regex[AnyStr], /) -> AnyStr:
     if isinstance(x.re, str):
         return f"(?{letters}:{x.re}{end}"
     return b"(?" + letters.encode() + b":" + x.re + end.encode()
+
+
+def _quantify[AnyStr: (str, bytes)](x: Regex[AnyStr], quantifier: str, mode: Greed, /) -> Regex[AnyStr]:
+    """
+    Apply ``quantifier`` to ``x`` as a whole, followed by the suffix of ``mode``.
+
+    The source is wrapped by :func:`_scoped`, and the result is compiled with the whole-pattern flags of ``x``.
+
+    :param x: The regex to quantify.
+    :param quantifier: The quantifier text, such as ``"*"`` or ``"{2,5}"``.
+    :param mode: How much the quantifier takes.
+    :return: The quantified regex.
+    """
+    suffix: str = quantifier + _greed_suffixes[mode]
+    re = _scoped(x) + (suffix if isinstance(x.re, str) else suffix.encode())
+    return Regex(re, RegexFlag(x.pattern.flags & _global_only))
 
 
 def _alternate[AnyStr: (str, bytes)](first: Regex[AnyStr], second: Regex[AnyStr], /) -> Regex[AnyStr]:
@@ -332,6 +435,7 @@ def coerce[AnyStr: (str, bytes)](x: RegexLike[AnyStr], /) -> Regex[AnyStr]:
 __all__ = (
     'RegexLike',
     'PatternLike',
+    'Greed',
     'Regex',
     'coerce',
 )
