@@ -338,7 +338,7 @@ def body(ws: Indents) -> Lexicon[PyTok, str]:
     _lexical(g)
     g.rule(CLOSE, PyTok.OP)
     g.rule(r"\n", on_match=partial(newline, ws))
-    g.rule(r"(?<!\\\n)\Z", PyTok.NEWLINE, on_match=partial(newline_eof, ws))
+    g.rule(r"(?<!\\\n)\Z", on_match=partial(newline_eof, ws))
     g.rule(r"(?<=\\\n)\Z", on_match=unexpected_eof)
     return g.freeze()
 
@@ -358,7 +358,7 @@ def bol(ws: Indents, carry: int | None = None) -> Lexicon[PyTok, str]:
     g.skip(r"[ ]+(?=\n|#|\Z)")
     g.rule(r"[ ]*\\\n", on_match=partial(join, ws, carry))
     g.rule(r"#[^\n]*", PyTok.COMMENT)
-    g.rule(r"(?<=[^\n])\Z", PyTok.NL, on_match=partial(blank_eof, ws))
+    g.rule(r"(?<=[^\n])\Z", on_match=partial(blank_eof, ws))
     if carry is None:
         g.rule(r"\n", on_match=partial(line_end, PyTok.NL))
         g.rule(r"(?<![^\n])\Z", on_match=partial(end, ws))
@@ -446,7 +446,7 @@ def fstr(key: FKey) -> Lexicon[PyTok, str]:
     last: PyTok = PyTok.TSTRING_END if key.t else PyTok.FSTRING_END
     units: str = _units(key)
     g: Gram = Grammar()
-    g.rule(rf"(?:{units})*(?:\{{\{{|\}}\}})", middle, on_match=partial(halve, middle))
+    g.rule(rf"(?:{units})*(?:\{{\{{|\}}\}})", on_match=partial(halve, middle))
     for pattern in _middles(key):
         g.rule(pattern, middle)
     g.rule(r"\{", PyTok.OP, on_match=partial(open_field, key, False))

@@ -73,7 +73,7 @@ class Ctx[Type: Enum, Data: (str, bytes)]:
 
 
 type State[Type: Enum, Data: (str, bytes)] = tuple[
-    type[Type] | None,
+    type[Enum] | None,
     Data,
     int,
     int,
@@ -121,7 +121,7 @@ class Tokenizer[Type: Enum, Data: (str, bytes)](Iterator[Token[Type, Data]]):
         :raises TypeError: If ``src`` is not ``str`` or ``bytes``, or a lexicon is not a :class:`Lexicon` of patterns of
             the type of ``src``
         """
-        self._enm: type[Type] | None = None
+        self._enm: type[Enum] | None = None
         self._src: Data
         match src:
             case str():
@@ -147,7 +147,7 @@ class Tokenizer[Type: Enum, Data: (str, bytes)](Iterator[Token[Type, Data]]):
     # ------------------------------------------------------------------ properties
 
     @property
-    def enm(self) -> type[Type]:
+    def enm(self) -> type[Enum]:
         """
         The enum of the token types, which is ``Enum`` until the first token decides it.
         """
@@ -437,14 +437,14 @@ class Tokenizer[Type: Enum, Data: (str, bytes)](Iterator[Token[Type, Data]]):
         """
         Apply a rule to its match, with its type and hooks.
 
-        The type of the rule is the default. ``on_match`` may replace it with a token or another type, and ``on_token``
-        may replace the result.
+        A rule with a type makes its token with it, and its ``on_match`` can only keep that type or skip the match. A
+        rule without a type gets its token or type from ``on_match``. ``on_token`` may replace the result.
 
         :param rule: The rule of the match
         :param match: The match
         :return: The token, or ``None`` if the match is skipped
-        :raises TypeError: If a hook returns something it must not, or ``on_match`` returns ``None`` for a rule without
-            a type
+        :raises TypeError: If a hook returns something it must not, ``on_match`` returns ``None`` for a rule without a
+            type, or ``on_match`` returns a token or a type for a rule with one
         :raises RuntimeError: If the rule has an ``on_token`` hook but nothing to make a token from
         """
         token: Token[Type, Data] | None = None
@@ -452,12 +452,17 @@ class Tokenizer[Type: Enum, Data: (str, bytes)](Iterator[Token[Type, Data]]):
 
         if rule.on_match is not None:
             match result := rule.on_match(self, match):  # type: ignore[calling-non-callable]
+                case _ if result is Skip:
+                    return None
+                case Token() | Enum() if rule.type is not None:
+                    raise TypeError(
+                        f"on_match returned {result!r} but the rule already has the type {rule.type!r}, "
+                        f"return None to use it or give the rule no type"
+                    )
                 case Token() as token:
                     pass
                 case Enum() as type:
                     pass
-                case _ if result is Skip:
-                    return None
                 case _ if result is not None:
                     raise TypeError(
                         f"on_match must return a token, an enum member, Skip, or None, "
@@ -612,7 +617,7 @@ def untokenize[Type: Enum, Data: (str, bytes)](
     if not isinstance(token.type, Enum):
         raise TypeError(f"expected an enum member as type, got {token.type!r}")
 
-    enm: type[Type] = type(token.type)
+    enm: type[Enum] = type(token.type)
     cls: type[Data] = type(token.data)
 
     blank: Data = cls()

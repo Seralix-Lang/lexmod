@@ -33,7 +33,8 @@ type OnMatch[Type: Enum, Data: (str, bytes)] = Callable[
 ]
 """
 A hook called with the tokenizer and the match of a rule, before the token exists. It returns the token to emit, the
-type of the token to emit, ``Skip`` to emit nothing, or ``None`` to use the type of the rule.
+type of the token to emit, ``Skip`` to emit nothing, or ``None`` to use the type of the rule. A token or a type can only
+be returned when the rule has no type.
 """
 
 type OnToken[Type: Enum, Data: (str, bytes)] = Callable[
@@ -84,7 +85,8 @@ class Rule[Type: Enum, Data: (str, bytes)](NamedTuple):
     What to do with the text a pattern matched. A rule with no fields is a skip rule: the text is matched and no token
     is made.
 
-    :ivar type: The type of the tokens the rule makes, used when no hook gives another
+    :ivar type: The type of the tokens the rule makes. With a type, ``on_match`` can only return ``None`` or ``Skip``,
+        and ``on_token`` can still replace it
     :ivar on_match: The hook called with the match, before the token exists
     :ivar on_token: The hook called with the token, after it exists
     """
@@ -669,15 +671,18 @@ class Grammar[Type: Enum, Data: (str, bytes)](
     def on_match(
             self,
             re: RegexLike[Data],
+            type: Type | None = None,
             /,
             *,
             rank: int | None = None,
     ) -> Callable[[OnMatch[Type, Data]], OnMatch[Type, Data]]:
         """
-        Make a decorator that sets the function it decorates as the ``on_match`` hook of a pattern. The function is
-        returned as it is, so decorators can be stacked to use it for several patterns.
+        Make a decorator that sets the function it decorates as the ``on_match`` hook of a pattern, and optionally the
+        type of its tokens. The function is returned as it is, so decorators can be stacked to use it for several
+        patterns.
 
         :param re: The pattern
+        :param type: The type of the tokens the rule makes, which the hook keeps by returning ``None``
         :param rank: The rank of the pattern, ``0`` for a new pattern if not given
         :return: The decorator
         :raises ValueError: When the decorator is applied, as in :meth:`__setitem__`
@@ -685,6 +690,8 @@ class Grammar[Type: Enum, Data: (str, bytes)](
 
         def decorator(on_match: OnMatch[Type, Data]) -> OnMatch[Type, Data]:
             spec: RuleSpec[Type, Data] = RuleSpec(on_match=on_match)
+            if type is not None:
+                spec["type"] = type
             self[re] = spec if rank is None else (spec, rank)
             return on_match
 

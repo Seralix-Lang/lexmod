@@ -158,7 +158,7 @@ def test_copies_have_their_own_malformed_rules():
 @pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
 def test_pickle_keeps_the_malformed_rules_and_the_hooks(protocol: int):
     lexer = Lexer[K, str]()
-    lexer.rule(r"[0-9]+", K.A, on_match=hook)
+    lexer.rule(r"[0-9]+", on_match=hook)
     lexer.malformed.rule(r".", K.B)
     clone = pickle.loads(pickle.dumps(lexer, protocol))
     assert isinstance(clone, Lexer) and clone == lexer and clone.malformed is not lexer.malformed

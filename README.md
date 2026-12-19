@@ -106,13 +106,14 @@ A hook receives the tokenizer first, so it can consume input, look ahead or swit
 
 **`on_match(tokenizer, match)`** decides what the match becomes. It returns a `Token` (made with
 `tokenizer.mint(match, type)`), a member of the token enum to make the token with, `Skip` to drop the match, or `None`
-for the type of the rule.
+for the type of the rule. A rule that has a type keeps it: its `on_match` can only return `None` or `Skip`, and a
+token or an enum member raises `TypeError`.
 
 **`on_token(tokenizer, token)`** runs once the token is made. It returns a replacement `Token`, an enum member to make
 it with instead, `Skip` to drop it, or `None` to keep it. It never runs for a match `on_match` dropped.
 
-Both are decorators too, and return the hook unchanged, so one hook can serve several patterns. Keywords are the
-classic case:
+Both are decorators too, take the type of the rule as an optional second argument, and return the hook unchanged,
+so one hook can serve several patterns. Keywords are the classic case:
 
 ```python
 KEYWORDS = {"if": Kind.IF, "else": Kind.ELSE}

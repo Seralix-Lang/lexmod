@@ -273,6 +273,11 @@ def test_decorators():
     def name(t, tok):
         return None
 
+    @g.on_match(r"[A-Z]+", K.C)
+    def upper(t, m):
+        return None
+
     assert g[r"\d+"] == (Rule(on_match=num), 3)
+    assert g[r"[A-Z]+"] == (Rule(type=K.C, on_match=upper), 0)
     assert g[r"0x\d+"][1] == 0
     assert g[r"[a-z]+"] == (Rule(type=K.B, on_token=name), 0)
