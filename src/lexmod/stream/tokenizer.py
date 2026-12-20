@@ -142,6 +142,7 @@ class Tokenizer[Type: Enum, Data: (str, bytes)](Iterator[Token[Type, Data]]):
         self._row: int = 1
         self._col: int = 1
         self._stack: list[Ctx[Type, Data]] = []
+        self._checkpoints: int = 0
         self.enter(legal, illegal)
 
     # ------------------------------------------------------------------ properties
@@ -196,6 +197,14 @@ class Tokenizer[Type: Enum, Data: (str, bytes)](Iterator[Token[Type, Data]]):
         The innermost scope.
         """
         return self._stack[-1]
+
+    @property
+    def speculating(self) -> bool:
+        """
+        Whether the tokenizer is inside a :meth:`checkpoint`, so the tokens it makes are thrown away when the block
+        ends. A hook can do what must happen only once when it is ``False``.
+        """
+        return self._checkpoints > 0
 
     # ------------------------------------------------------------------ scopes
 
@@ -374,7 +383,8 @@ class Tokenizer[Type: Enum, Data: (str, bytes)](Iterator[Token[Type, Data]]):
 
     def __getstate__(self) -> State[Type, Data]:
         """
-        The state for pickling and copying: enum, source, position, line, column and a copy of the scopes.
+        The state for pickling and copying: enum, source, position, line, column and a copy of the scopes. The open
+        checkpoints are not part of it.
         """
         return (
             self._enm,
@@ -387,7 +397,15 @@ class Tokenizer[Type: Enum, Data: (str, bytes)](Iterator[Token[Type, Data]]):
 
     def __setstate__(self, state: State[Type, Data], /) -> None:
         """
-        Take the state that :meth:`__getstate__` gave.
+        Take the state that :meth:`__getstate__` gave. The tokenizer that takes it is not inside a checkpoint.
+        """
+        self._load(state)
+        self._checkpoints = 0
+
+    def _load(self, state: State[Type, Data], /) -> None:
+        """
+        Put back the enum, source, position, line, column and scopes of a state, and leave the open checkpoints as they
+        are.
         """
         (
             self._enm,
@@ -401,7 +419,8 @@ class Tokenizer[Type: Enum, Data: (str, bytes)](Iterator[Token[Type, Data]]):
     @contextlib.contextmanager
     def checkpoint(self) -> Generator[None]:
         """
-        Put the tokenizer back as it was when the ``with`` block ends, whether it raised or not.
+        Put the tokenizer back as it was when the ``with`` block ends, whether it raised or not. While the block runs,
+        :attr:`speculating` is ``True``.
 
         ```python
             with tokenizer.checkpoint():
@@ -409,10 +428,14 @@ class Tokenizer[Type: Enum, Data: (str, bytes)](Iterator[Token[Type, Data]]):
         ```
         """
         state: State[Type, Data] = self.__getstate__()
+        self._checkpoints += 1
         try:
             yield
         finally:
-            self.__setstate__(state)
+            try:
+                self._load(state)
+            finally:
+                self._checkpoints -= 1
 
     # ------------------------------------------------------------------ generation
 
